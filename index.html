@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>山道ダウンヒル</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  body {
+    background-color: #1e293b;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    font-family: "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
+  }
+  #game-wrapper {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    max-width: 960px;
+    max-height: 540px;
+    background: #2e7d32;
+    overflow: hidden;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  /* スコア・残り距離表示 */
+  #hud {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    right: 16px;
+    display: flex;
+    justify-content: space-between;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .badge {
+    background: rgba(15, 23, 42, 0.78);
+    color: #fff;
+    padding: 8px 16px;
+    border-radius: 999px;
+    font-size: 16px;
+    font-weight: bold;
+    border: 2px solid rgba(255, 255, 255, 0.25);
+  }
+  /* 画面内操作ボタン（Canva埋め込み対策） */
+  #controls {
+    position: absolute;
+    bottom: 18px;
+    left: 20px;
+    right: 20px;
+    display: flex;
+    justify-content: space-between;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .ctrl-btn {
+    pointer-events: auto;
+    width: 110px;
+    height: 72px;
+    background: rgba(255, 255, 255, 0.88);
+    border: 3px solid #0f172a;
+    border-radius: 16px;
+    font-size: 28px;
+    font-weight: bold;
+    color: #0f172a;
+    cursor: pointer;
+    box-shadow: 0 5px 0 #0f172a;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.05s, box-shadow 0.05s;
+  }
+  .ctrl-btn span {
+    font-size: 11px;
+    margin-top: 2px;
+  }
+  .ctrl-btn:active, .ctrl-btn.pressed {
+    transform: translateY(4px);
+    box-shadow: 0 1px 0 #0f172a;
+    background: #fde047;
+  }
+  /* スタート・リザルト画面 */
+  #overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.75);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    color: #fff;
+    text-align: center;
+    padding: 20px;
+    z-index: 20;
+  }
+  #overlay.hidden {
+    display: none;
+  }
+  #overlay h1 {
+    font-size: 36px;
+    margin-bottom: 10px;
+    letter-spacing: 0.05em;
+    text-shadow: 0 3px 8px rgba(0, 0, 0, 0.5);
+  }
+  #overlay p {
+    font-size: 16px;
+    line-height: 1.6;
+    margin-bottom: 24px;
+    color: #e2e8f0;
+  }
+  #start-btn {
+    background: #f59e0b;
+    color: #0f172a;
+    border: none;
+    padding: 14px 38px;
+    font-size: 20px;
+    font-weight: bold;
+    border-radius: 999px;
+    cursor: pointer;
+    box-shadow: 0 5px 0 #b45309;
+    transition: transform 0.1s;
+  }
+  #start-btn:hover {
+    background: #fbbf24;
+  }
+  #start-btn:active {
+    transform: translateY(4px);
+    box-shadow: 0 1px 0 #b45309;
+  }
+</style>
+</head>
+<body>
+
+<div id="game-wrapper">
+  <canvas id="gameCanvas" width="960" height="540"></canvas>
+
+  <div id="hud">
+    <div class="badge" id="dist-display">ゴールまで: 1000m</div>
+    <div class="badge" id="score-display">コイン: 0</div>
+  </div>
+
+  <div id="controls">
+    <button class="ctrl-btn" id="btn-left" aria-label="左へ移動">◀<span>ひだり</span></button>
+    <button class="ctrl-btn" id="btn-right" aria-label="右へ移動">▶<span>みぎ</span></button>
+  </div>
+
+  <div id="overlay">
+    <h1 id="overlay-title">⛰️ 山道ダウンヒル</h1>
+    <p id="overlay-desc">岩や丸太をよけながら、ふもとのゴール（1000m）を目指そう！<br>画面下のボタン（またはキーボードの ← → キー）で操作できます。</p>
+    <button id="start-btn">スタート！</button>
+  </div>
+</div>
+
+<script>
+  const canvas = document.getElementById("gameCanvas");
+  const ctx = canvas.getContext("2d");
+  const overlay = document.getElementById("overlay");
+  const overlayTitle = document.getElementById("overlay-title");
+  const overlayDesc = document.getElementById("overlay-desc");
+  const startBtn = document.getElementById("start-btn");
+  const distDisplay = document.getElementById("dist-display");
+  const scoreDisplay = document.getElementById("score-display");
+  const btnLeft = document.getElementById("btn-left");
+  const btnRight = document.getElementById("btn-right");
+
+  const GOAL_DISTANCE = 1000;
+  let gameState = "TITLE"; // TITLE, PLAYING, OVER, CLEAR
+  let distance = 0;
+  let coins = 0;
+  let speed = 5.5;
+  let roadCenter = 480;
+  let roadTarget = 480;
+  let roadWidth = 340;
+  let stripeOffset = 0;
+  let frameCount = 0;
+
+  const player = {
+    x: 480,
+    y: 410,
+    width: 34,
+    height: 54,
+    vx: 0
+  };
+
+  let obstacles = [];
+  let items = [];
+  let trees = [];
+
+  const input = { left: false, right: false };
+
+  // キーボード操作（Canvaのスライド送りを防ぐためpreventDefaultを実行）
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") {
+      e.preventDefault();
+      input.left = true;
+      btnLeft.classList.add("pressed");
+    }
+    if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") {
+      e.preventDefault();
+      input.right = true;
+      btnRight.classList.add("pressed");
+    }
+  });
+
+  window.addEventListener("keyup", (e) => {
+    if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") {
+      input.left = false;
+      btnLeft.classList.remove("pressed");
+    }
+    if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") {
+      input.right = false;
+      btnRight.classList.remove("pressed");
+    }
+  });
+
+  // マウス・タッチ操作（長押し対応）
+  function bindButton(btn, dir) {
+    const start = (e) => {
+      e.preventDefault();
+      input[dir] = true;
+      btn.classList.add("pressed");
+    };
+    const end = (e) => {
+      e.preventDefault();
+      input[dir] = false;
+      btn.classList.remove("pressed");
+    };
+    btn.addEventListener("mousedown", start);
+    btn.addEventListener("touchstart", start, { passive: false });
+    btn.addEventListener("mouseup", end);
+    btn.addEventListener("mouseleave", end);
+    btn.addEventListener("touchend", end);
+  }
+  bindButton(btnLeft, "left");
+  bindButton(btnRight, "right");
+
+  function initGame() {
+    distance = 0;
+    coins = 0;
+    speed = 5.5;
+    roadCenter = 480;
+    roadTarget = 480;
+    player.x = 480;
+    obstacles = [];
+    items = [];
+    trees = [];
+    frameCount = 0;
+
+    // 背景の木を初期配置
+    for (let i = 0; i < 18; i++) {
+      spawnTree(Math.random() * canvas.height);
+    }
+    updateHUD();
+  }
+
+  function spawnTree(y = -40) {
+    const isLeft = Math.random() < 0.5;
+    const x = isLeft
+      ? Math.random() * (roadCenter - roadWidth / 2 - 40)
+      : roadCenter + roadWidth / 2 + 40 + Math.random() * (canvas.width - (roadCenter + roadWidth / 2 + 40));
+    if (x > 10 && x < canvas.width - 10) {
+      trees.push({ x, y, size: 22 + Math.random() * 14 });
+    }
+  }
+
+  function spawnObstacle() {
+    const margin = 35;
+    const minX = roadCenter - roadWidth / 2 + margin;
+    const maxX = roadCenter + roadWidth / 2 - margin;
+    const x = minX + Math.random() * (maxX - minX);
+    const type = Math.random() < 0.55 ? "rock" : "log";
+    obstacles.push({
+      x,
+      y: -40,
+      radius: type === "rock" ? 20 : 18,
+      type
+    });
+  }
+
+  function spawnCoin() {
+    const margin = 35;
+    const minX = roadCenter - roadWidth / 2 + margin;
+    const maxX = roadCenter + roadWidth / 2 - margin;
+    const x = minX + Math.random() * (maxX - minX);
+    items.push({ x, y: -30, radius: 14 });
+  }
+
+  function updateHUD() {
+    const remain = Math.max(0, Math.ceil(GOAL_DISTANCE - distance));
+    distDisplay.textContent = `ゴールまで: ${remain}m`;
+    scoreDisplay.textContent = `コイン: ${coins}`;
+  }
+
+  function update() {
+    if (gameState !== "PLAYING") return;
+
+    frameCount++;
+    // 徐々にスピードアップ
+    speed = 5.5 + (distance / GOAL_DISTANCE) * 4.5;
+    distance += speed * 0.14;
+    stripeOffset = (stripeOffset + speed) % 60;
+
+    // 山道のカーブ生成
+    if (frameCount % 90 === 0) {
+      roadTarget = 260 + Math.random() * 440;
+    }
+    roadCenter += (roadTarget - roadCenter) * 0.02;
+
+    // プレイヤー移動
+    const moveSpeed = 6.5;
+    if (input.left) player.x -= moveSpeed;
+    if (input.right) player.x += moveSpeed;
+
+    // 道路の端での制限（ガードレール接触で減速）
+    const leftEdge = roadCenter - roadWidth / 2 + 20;
+    const rightEdge = roadCenter + roadWidth / 2 - 20;
+    if (player.x < leftEdge) {
+      player.x = leftEdge;
+      distance -= 0.05;
+    }
+    if (player.x > rightEdge) {
+      player.x = rightEdge;
+      distance -= 0.05;
+    }
+
+    // 障害物・コイン・木の生成
+    const spawnInterval = Math.max(26, Math.floor(52 - (distance / GOAL_DISTANCE) * 22));
+    if (frameCount % spawnInterval === 0 && distance < GOAL_DISTANCE - 60) {
+      spawnObstacle();
+    }
+    if (frameCount % 45 === 0 && distance < GOAL_DISTANCE - 40) {
+      spawnCoin();
+    }
+    if (frameCount % 14 === 0) {
+      spawnTree();
+    }
+
+    // 木の移動
+    trees.forEach(t => t.y += speed);
+    trees = trees.filter(t => t.y < canvas.height + 50);
+
+    // 障害物の移動と当たり判定
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      const ob = obstacles[i];
+      ob.y += speed;
+      const dx = Math.abs(player.x - ob.x);
+      const dy = Math.abs(player.y - ob.y);
+      if (dx < player.width * 0.42 + ob.radius * 0.75 && dy < player.height * 0.42 + ob.radius * 0.75) {
+        gameState = "OVER";
+        showEndScreen(false);
+        return;
+      }
+      if (ob.y > canvas.height + 50) obstacles.splice(i, 1);
+    }
+
+    // コインの移動と取得判定
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      item.y += speed;
+      const dx = player.x - item.x;
+      const dy = player.y - item.y;
+      if (Math.hypot(dx, dy) < 34) {
+        coins++;
+        items.splice(i, 1);
+      } else if (item.y > canvas.height + 40) {
+        items.splice(i, 1);
+      }
+    }
+
+    updateHUD();
+
+    // ゴール判定
+    if (distance >= GOAL_DISTANCE) {
+      g
